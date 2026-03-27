@@ -1,7 +1,17 @@
 const express = require('express');
 const router = express.Router();
-const { listarArquivos, baixarArquivo } = require('../driverservice');
 const fs = require('fs');
+const path = require('path');
+
+const { listarArquivos, baixarArquivo } = require('../driverservice');
+const { extrairDadosFatura } = require('../llmService');
+
+const downloadsPath = path.join(__dirname, '../downloads');
+
+// garante que a pasta existe
+if (!fs.existsSync(downloadsPath)) {
+  fs.mkdirSync(downloadsPath, { recursive: true });
+}
 
 router.get('/faturas', async (req, res) => {
   try {
@@ -10,23 +20,36 @@ router.get('/faturas', async (req, res) => {
     const resultados = [];
 
     for (const file of arquivos) {
-      const stream = await baixarArquivo(file.id, file.mimeType);
+        //evita nome duplicado
+      const filePath = path.join(downloadsPath, `${file.id}-${file.name}`);
 
-      const filePath = `./downloads/${file.name}`;
-      const writeStream = fs.createWriteStream(filePath);
+      // 🔥 verifica se já existe
+      if (!fs.existsSync(filePath)) {
 
-      stream.pipe(writeStream);
+        const stream = await baixarArquivo(file.id, file.mimeType);
+        const writeStream = fs.createWriteStream(filePath);
 
-      resultados.push({
-        nome: file.name,
-        id: file.id,
-      });
+        stream.pipe(writeStream);
+
+        // espera terminar o download
+        await new Promise((resolve, reject) => {
+          writeStream.on('finish', resolve);
+          writeStream.on('error', reject);
+        });
+      } else {
+        console.log(`Já existe, pulando: ${file.name}`);
+      }
+
+      // processa com LLM
+      const dados = await extrairDadosFatura(filePath);
+
+      resultados.push(dados);
     }
 
     res.json(resultados);
   } catch (error) {
     console.error(error);
-    res.status(500).json({ erro: 'Erro ao buscar faturas' });
+    res.status(500).json({ erro: error.message });
   }
 });
 
